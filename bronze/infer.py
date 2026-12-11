@@ -6,9 +6,12 @@ seulement pour tester des formats (regex).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 
 RULES_VERSION = "infer-v2"  # v2 : ajout des décisions humaines (DECISIONS)
 
@@ -230,6 +233,33 @@ def decide_column(table: str, name: str, values: Iterable[str | None]) -> Column
     return ct
 
 
+CHECKSUM_VERSION = "json-values-v1"
+
+
+def checksum_row(values: list[str | None]) -> str:
+    """Empreinte SHA-256 (64 caractères hexa) des valeurs source d'une ligne.
+
+    Seules les valeurs source, dans l'ordre des colonnes : jamais batch_id,
+    source_record_index ni les colonnes de type. JSON distingue None (null),
+    "" et "NULL", et garde "001" différent de "1". La liste n'est pas modifiée.
+    """
+    texte = json.dumps(values, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(texte.encode("utf-8")).hexdigest()
+
+
+def completeness(values: list[str | None]) -> Decimal:
+    """Part des valeurs non vides, arrondie à 5 décimales (NUMERIC(6,5)).
+
+    Vide = "" ou None uniquement (règle 1). Lève ValueError si la liste est vide.
+    """
+    if not values:
+        raise ValueError("completeness : liste vide")
+    presentes = sum(1 for v in values if not _est_vide(v))
+    return (Decimal(presentes) / Decimal(len(values))).quantize(
+        Decimal("0.00001"), rounding=ROUND_HALF_UP
+    )
+
+
 def _selftest() -> None:
     c = infer_column("machine_id", ["MACH-01", "MACH-02"])
     assert (c.orthogonal, c.semantic) == ("text", "IDENTIFIER"), c
@@ -265,6 +295,17 @@ def _selftest() -> None:
     c = decide_column("telemetry", "temperature_c", ["46.3", ""])
     assert (c.orthogonal, c.semantic) == ("float", "NUMBER"), c  # pas de décision
     assert not c.rule.startswith("DÉCISION HUMAINE"), c
+
+    # Empreinte et complétude
+    assert checksum_row(["a", "b"]) == checksum_row(["a", "b"])
+    assert checksum_row(["001"]) != checksum_row(["1"])
+    assert checksum_row([None]) != checksum_row([""])
+    assert checksum_row([None]) != checksum_row(["NULL"])
+    assert len(checksum_row(["x"])) == 64
+    assert completeness(["a", "", "c", None]) == Decimal("0.50000")
+    assert completeness(["NA", "0", "NULL"]) == Decimal("1.00000")
+    ligne = ["MACH-01", "2025-06-01 00:00:00", "", "198.203", "227.568", "1541.787", "4"]
+    assert completeness(ligne) == Decimal("0.85714")  # 6/7
 
     print(f"{RULES_VERSION} : selftest OK")
 
