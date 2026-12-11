@@ -56,6 +56,37 @@ def lire_csv(path: Path) -> tuple[list[str], Iterator[list[str]]]:
     return entete, lignes()
 
 
+def iter_csv_records(
+    path: Path,
+) -> tuple[list[str], Iterator[tuple[int, list[str] | None, str | None]]]:
+    """Comme lire_csv, mais une ligne de mauvaise largeur ne bloque pas la lecture.
+
+    Renvoie (en-tête, itérateur de (source_record_index, valeurs, erreur)) :
+    - source_record_index commence à 1 pour la 1re ligne de données
+      (l'en-tête n'est pas compté) ;
+    - ligne correcte  -> (index, valeurs, None)   ("" reste "") ;
+    - mauvaise largeur -> (index, None, "csv_width") : l'ingestion la note
+      comme erreur et continue.
+    Un en-tête vide ou dupliqué reste une erreur fatale (ValueError).
+    """
+    path = Path(path)
+    with path.open(newline="", encoding="utf-8") as f:
+        entete = next(csv.reader(f), [])
+    _verifier_entete(entete, str(path))
+
+    def enregistrements() -> Iterator[tuple[int, list[str] | None, str | None]]:
+        with path.open(newline="", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            next(reader)  # en-tête déjà vérifié
+            for index, ligne in enumerate(reader, start=1):
+                if len(ligne) != len(entete):
+                    yield index, None, "csv_width"
+                else:
+                    yield index, ligne, None
+
+    return entete, enregistrements()
+
+
 def _valeur_brute(expression: exp.Expression) -> str | None:
     """Convertit une valeur d'un VALUES en texte brut (ou None pour NULL)."""
     if isinstance(expression, exp.Null):
