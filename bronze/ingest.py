@@ -18,6 +18,10 @@ Frontières de transaction
    correctes passent, les fautives sont notées dans le fichier d'erreurs.
 4. À la fin (même après une erreur fatale), le lot est mis à jour : statut,
    fin, durée, résumé par source.
+5. Puis le manifest artifacts/bronze/manifest_<batch_id>.json est écrit : la
+   fiche d'identité du lot (fichiers d'entrée et leurs empreintes, tables,
+   compteurs, versions des règles), lisible sans accès à PostgreSQL.
+   Mode --check : ni lot, ni journal d'erreurs, ni manifest.
 
 Règles : valeurs source jamais converties ; aucune suppression ni
 déduplication ; une nouvelle exécution = un nouveau batch_id.
@@ -55,6 +59,7 @@ from bronze.sources import iter_csv_records, lire_insert_values
 RACINE = Path(__file__).resolve().parent.parent  # dossier du projet
 DOSSIER_ERREURS = RACINE / "artifacts" / "bronze"
 TAILLE_PAQUET = 1000
+MANIFEST_VERSION = "bronze-manifest-v1"
 COLONNES_TECHNIQUES = {"batch_id", "source_record_index", "row_checksum", "completeness_ratio"}
 
 
@@ -114,6 +119,85 @@ def _sha256_fichier(path: Path) -> str:
 
 def _maintenant() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
+
+
+# --------------------------------------------------------------------------- #
+# Manifest du lot
+# --------------------------------------------------------------------------- #
+def _chemin_manifest(batch_id: str, dossier: Path = DOSSIER_ERREURS) -> Path:
+    return dossier / f"manifest_{batch_id}.json"
+
+
+def construire_manifest(resume: dict[str, Any]) -> dict[str, Any]:
+    """Fiche d'identité du lot, construite à partir du résumé (rien n'est recalculé).
+
+    Uniquement des chemins relatifs, des tailles, des empreintes et des compteurs :
+    ni secret, ni URL de base, ni valeur source.
+    """
+    fichiers: dict[str, dict[str, Any]] = {}
+    for st in resume.get("structures", []):
+        f = fichiers.setdefault(st["source"], {
+            "chemin": st["source"],
+            "taille_octets": st["taille_octets"],
+            "encodage": st["encodage"],
+            "sha256": st["sha256_fichier"],
+            "tables_produites": [],
+        })
+        f["tables_produites"].append(st["table"])  # machine.sql -> 2 tables
+
+    batch_id = resume["batch_id"]
+    return {
+        "manifest_version": MANIFEST_VERSION,
+        "batch_id": batch_id,
+        "mode": resume.get("mode"),
+        "statut": resume.get("statut"),
+        "debut_utc": resume.get("debut"),
+        "fin_utc": resume.get("fin"),
+        "duree_s": resume.get("duree_s"),
+        "rules_version": resume.get("rules_version"),
+        "checksum_version": resume.get("checksum_version"),
+        "fichiers_source": list(fichiers.values()),
+        "tables": [
+            {
+                "table": st["table"],
+                "source": st["source"],
+                "colonnes_source": st["colonnes_source"],
+                "lues": st["lues"],
+                "inserees": st["inserees"],
+                "erreurs": st["erreurs"],
+                "controle_lues_egal_inserees_plus_erreurs":
+                    st["lues"] == st["inserees"] + st["erreurs"],
+                "debut_utc": st["debut"],
+                "fin_utc": st["fin"],
+                "duree_s": st["duree_s"],
+            }
+            for st in resume.get("structures", [])
+        ],
+        "totaux": {
+            "lues": sum(st["lues"] for st in resume.get("structures", [])),
+            "inserees": sum(st["inserees"] for st in resume.get("structures", [])),
+            "erreurs": sum(st["erreurs"] for st in resume.get("structures", [])),
+        },
+        "erreur_fatale": resume.get("erreur_fatale"),
+        "artefacts": {
+            "journal_erreurs": resume.get("fichier_erreurs"),
+            "rapport": f"artifacts/bronze/rapport_{batch_id}.md (créé par make report)",
+        },
+    }
+
+
+def ecrire_manifest(resume: dict[str, Any], dossier: Path = DOSSIER_ERREURS) -> Path:
+    """Écrit le manifest en JSON UTF-8 : d'abord un fichier temporaire, puis
+    renommage, pour ne jamais laisser un manifest à moitié écrit."""
+    dossier.mkdir(parents=True, exist_ok=True)
+    chemin = _chemin_manifest(resume["batch_id"], dossier)
+    temporaire = chemin.with_suffix(".json.tmp")
+    temporaire.write_text(
+        json.dumps(construire_manifest(resume), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporaire, chemin)
+    return chemin
 
 
 def _lire_structure(
@@ -318,6 +402,10 @@ def run_ingestion(check: bool = False) -> dict[str, Any]:
         resume["fichier_erreurs"] = (
             str(journal.chemin.relative_to(RACINE)) if journal.chemin.exists() else None
         )
+        if not check:  # chemin connu d'avance : il figure aussi en base
+            resume["fichier_manifest"] = (
+                _chemin_manifest(resume["batch_id"]).relative_to(RACINE).as_posix()
+            )
         if engine is not None:
             with Session(engine) as s1:
                 lot = s1.get(IngestionBatch, batch_id)
@@ -327,6 +415,8 @@ def run_ingestion(check: bool = False) -> dict[str, Any]:
                 lot.sources_summary = json.dumps(resume, ensure_ascii=False)
                 s1.commit()
             engine.dispose()
+        if not check:
+            ecrire_manifest(resume)  # même contenu que sources_summary, mis en forme
 
     if erreur_fatale is not None:
         raise erreur_fatale
@@ -343,6 +433,8 @@ def afficher_resume(resume: dict[str, Any]) -> None:
         print(f"{st['table']:28} {st['lues']:>8} {st[col]:>9} {st['erreurs']:>8} {st['duree_s']:>8}")
     if resume.get("fichier_erreurs"):
         print(f"\nerreurs détaillées : {resume['fichier_erreurs']}")
+    if resume.get("fichier_manifest"):
+        print(f"manifest : {resume['fichier_manifest']}")
     if resume.get("erreur_fatale"):
         print(f"\nERREUR FATALE : {resume['erreur_fatale']}")
 

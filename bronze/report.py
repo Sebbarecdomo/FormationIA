@@ -208,6 +208,7 @@ def generer_rapport(batch_id: str | uuid.UUID | None = None) -> Path:
                 f"- Règles de typage : `{resume.get('rules_version', '?')}` ; "
                 f"checksum : SHA-256 / `{resume.get('checksum_version', '?')}`",
                 f"- Fichier d'erreurs : {resume.get('fichier_erreurs') or 'aucun (0 erreur)'}",
+                f"- Manifest du lot : {resume.get('fichier_manifest') or 'aucun (lot antérieur au manifest)'}",
                 "",
                 "## Règles appliquées",
                 "",
