@@ -1,0 +1,23 @@
+[project]
+name = "indusense"
+version = "0.1.0"
+description = "InduSense 4.0 — fil rouge formation IA AELION"
+readme = "README.md"
+authors = [
+    { name = "Sebbarecdomo", email = "188699965+Sebbarecdomo@users.noreply.github.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "alembic>=1.20.1",
+    "pandas>=3.1.2",
+    "pandera[pandas]>=0.36.0",
+    "psycopg[binary]>=3.3.10",
+    "sqlalchemy>=2.1.10",
+    "sqlglot>=30.40.0",
+]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.6.7",
+]

@@ -1,0 +1,20 @@
+# Notes personnelles : ne jamais publier
+design/
+
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Secrets
+.env
+
+# Artefacts générés
+artifacts/
+
+# Données sources (contiennent des noms et badges opérateurs)
+datas/
+
+# Montage Docker du formateur (dépôt séparé)
+.docker/
