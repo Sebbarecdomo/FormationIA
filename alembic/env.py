@@ -6,6 +6,8 @@ from sqlalchemy import create_engine, pool
 from alembic import context
 
 from bronze.models import Base  # importe les 5 modèles -> remplit Base.metadata
+import silver.models
+SCHEMAS = {"bronze", "silver"}
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -24,14 +26,12 @@ target_metadata = Base.metadata
 
 
 def include_name(name, type_, parent_names):
-    """Ne compare que le schéma bronze et nos tables, ignore le reste de la base."""
+    """Ne compare que les schémas bronze et silver et nos tables, ignore le reste de la base."""
     if type_ == "schema":
-        return name in (None, "bronze")
+        return name in (None, *SCHEMAS)
     if type_ == "table":
-        return (
-            parent_names["schema_name"] == "bronze"
-            and f"bronze.{name}" in target_metadata.tables
-        )
+        schema = parent_names["schema_name"]
+        return schema in SCHEMAS and f"{schema}.{name}" in target_metadata.tables
     return True
 
 # other values from the config, defined by the needs of env.py,
