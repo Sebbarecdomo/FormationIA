@@ -18,3 +18,5 @@ datas/
 
 # Montage Docker du formateur (dépôt séparé)
 .docker/
+# Notebook préparé par Claude (gardé en local)
+notebooks/03_gold_preparation_claude.ipynb
